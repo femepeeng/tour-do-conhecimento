@@ -1,6 +1,6 @@
 /* Tour do Conhecimento: funciona offline, no mesmo padrão do Diário.
    Página: rede primeiro (pega as atualizações), cache se offline. Demais arquivos: cache primeiro. */
-var CACHE = 'tour-v2';
+var CACHE = 'tour-v3';
 var SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', function (e) {

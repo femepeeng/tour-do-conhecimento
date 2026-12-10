@@ -44,6 +44,12 @@
   .fora { font-size: 13px; color: var(--suave); margin-top: 10px; }
   .nota { font-size: 13px; color: var(--suave); }
   .nota p { margin: 6px 0; }
+  /* pedido */
+  .pedido h3 { margin: 0 0 4px; font-size: 16px; }
+  .pedido textarea { width: 100%; box-sizing: border-box; margin: 6px 0 10px; font: 15px/1.45 inherit; font-family: inherit; padding: 10px; border: 1px solid var(--linha); border-radius: 8px; resize: vertical; }
+  .pbotoes { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pbotoes > * { min-height: 44px; }
+  a.botao { display: inline-flex; align-items: center; padding: 0 16px; border-radius: 8px; background: var(--tabaco); color: #fff; text-decoration: none; font-weight: 600; }
   /* abas e mapas */
   .abas { display: flex; gap: 6px; margin: 0 0 14px; }
   .abas button { flex: 1; background: #efe6db; color: var(--texto); min-height: 44px; font-weight: 600; }
@@ -551,7 +557,42 @@
       (e.length > 40 ? '<p class="m-nota">e mais ' + (e.length - 40) + ' a explorar</p>' : '') + '</div>';
   }
 
-  const api = { lerDiario, bitolaMm, provados, leituras, acha, FORCAS, CAPAS_DIARIO, DIM, ROTULO, contexto, svgBitolas, blocos, sabores, painel, lista, corNota };
+  // ---------- ligação com o Diário (mesma origem femepeeng.github.io: o mesmo armazenamento do aparelho) ----------
+  // lê o banco do Diário só para leitura; nunca cria o banco (criar vazio quebraria a abertura do Diário)
+  async function lerDiarioAparelho() {
+    if (typeof indexedDB === 'undefined') return null;
+    try { if (indexedDB.databases && !(await indexedDB.databases()).some(d => d.name === 'diario-degustacao')) return null; } catch (e) { /* sem a lista: tenta abrir */ }
+    const db = await new Promise(ok => {
+      let req; try { req = indexedDB.open('diario-degustacao'); } catch (e) { ok(null); return; }
+      req.onupgradeneeded = () => req.transaction.abort(); // não existia: desfaz, sem criar nada
+      req.onsuccess = () => ok(req.result); req.onerror = () => ok(null); req.onblocked = () => ok(null);
+    });
+    if (!db) return null;
+    try {
+      const nomes = [...db.objectStoreNames]; if (!nomes.includes('cigars') || !nomes.includes('sessions')) return null;
+      const todos = s => new Promise((ok, erro) => { const r = db.transaction(s, 'readonly').objectStore(s).getAll(); r.onsuccess = () => ok(r.result || []); r.onerror = () => erro(r.error); });
+      return { cigars: await todos('cigars'), sessions: await todos('sessions'), exportadoEm: '', aparelho: true };
+    } catch (e) { return null; } finally { db.close(); }
+  }
+
+  const CAPA_DE = Object.fromEntries(Object.entries(CAPAS_DIARIO).map(([k, v]) => [sem(v), k]));
+  const capaChave = rotulo => CAPA_DE[sem(rotulo)] || '';
+  // o que o Tour deixa para o Diário: só nome, bitola, país, força e capa (sem preço nem loja); o Diário adiciona à Cesta ao toque
+  const CAIXA = 'diario-caixa-tour';
+  function caixaDiario(itens, antes, em) {
+    const velhos = antes && antes.v === 1 && Array.isArray(antes.itens) ? antes.itens : [], vistos = new Set(velhos.map(i => sem(i.name)));
+    const novos = itens.map(x => ({ name: x.nome, bitola: x.bitola || '', origin: x.pais || '', strength: FORCAS.indexOf(x.forca) + 1 || null, wrapper: capaChave(x.capa) }))
+      .filter(i => i.name && !vistos.has(sem(i.name)) && vistos.add(sem(i.name)));
+    return { v: 1, em, itens: [...velhos, ...novos] };
+  }
+
+  // texto do pedido, no mesmo formato da Cesta do Diário, com o nome como está no cardápio da loja
+  function pedidoTexto(itens, pag) {
+    return 'Olá! Gostaria de fazer um pedido:\n' + itens.map(x => '1 ' + (x.produto || (x.nome + (x.bitola ? ' (' + x.bitola + ')' : '')))).join('\n') + '\nPagamento: ' + (pag === 'pix' ? 'Pix' : 'cartão');
+  }
+
+  const api = { lerDiario, bitolaMm, provados, leituras, acha, FORCAS, CAPAS_DIARIO, DIM, ROTULO, contexto, svgBitolas, blocos, sabores, painel, lista, corNota,
+    lerDiarioAparelho, caixaDiario, capaChave, pedidoTexto, CAIXA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else raiz.Mapas = api;
 })(this);
 
@@ -591,8 +632,8 @@ window.TOUR_DADOS = {"nome":"Cardápios Charutos 2 Go 19-11-2026 - com preços d
   function desenharMapa() {
     if (!abasAtual) return;
     document.querySelectorAll('[data-mapa]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mapa === mapaAtual)));
-    if (diario) $('dstatus').innerHTML = '<b>' + diario.sessions.filter(s => s && s.status === 'concluida').length + ' sessões do Diário</b>, ' + prov.length + ' charutos provados <small>· backup de ' +
-      esc(diario.exportadoEm ? new Date(diario.exportadoEm).toLocaleDateString('pt-BR') : '?') + '</small>';
+    if (diario) $('dstatus').innerHTML = '<b>' + diario.sessions.filter(s => s && s.status === 'concluida').length + ' sessões do Diário</b>, ' + prov.length + ' charutos provados <small>· ' +
+      (diario.aparelho ? 'lido do Diário neste aparelho' : 'backup de ' + esc(diario.exportadoEm ? new Date(diario.exportadoEm).toLocaleDateString('pt-BR') : '?')) + '</small>';
     const ctx = Mapas.contexto(abasAtual, prov), T = { leituras: 'O que falta e do que você gosta', bitolas: 'Bitolas: comprimento × ring', pais: 'Países', forcas: 'Força', capas: 'Capas', sabores: 'Sabores' }[mapaAtual];
     const corpo = mapaAtual === 'leituras' ? Mapas.painel(Mapas.leituras(ctx.base, prov), ctx) : mapaAtual === 'bitolas' ? Mapas.svgBitolas(ctx) : mapaAtual === 'sabores' ? Mapas.sabores(ctx)
       : Mapas.blocos(mapaAtual, ctx) + (mapaAtual === 'forcas' ? '<p class="m-nota">Nos provados vale a força que você sentiu; no resto, a classificação das lojas.</p>' : '');
@@ -619,6 +660,11 @@ window.TOUR_DADOS = {"nome":"Cardápios Charutos 2 Go 19-11-2026 - com preços d
   let g = null; try { g = JSON.parse(localStorage.getItem(CHAVE)); } catch (e) { try { localStorage.removeItem(CHAVE); } catch (e2) { /* navegador sem armazenamento */ } }
   const emb = window.TOUR_DADOS, usar = g && (!emb || g.quando > emb.quando) ? g : emb;
   if (usar) try { carregar(usar.abas, usar.nome, usar.quando); } catch (e) { $('status').innerHTML = '<span class="msg">Dados com problema: ' + esc(e.message) + '</span>'; }
+  // o Diário instalado neste aparelho (mesmo endereço) vale mais que um backup aberto à mão
+  Mapas.lerDiarioAparelho().then(d => {
+    if (!d || !(d.sessions.length || d.cigars.length)) return;
+    diario = d; if (abasAtual) carregar(abasAtual, $('status').dataset.nome || '', $('status').dataset.quando || '');
+  });
 
   $('abrir').onclick = () => $('arq').click();
   $('arq').onchange = async () => {
@@ -665,10 +711,37 @@ window.TOUR_DADOS = {"nome":"Cardápios Charutos 2 Go 19-11-2026 - com preços d
       ' <button class="leve" id="prox"' + (idx < res.cestas.length - 1 ? '' : ' disabled') + '>›</button></div></div>' +
       '<div class="dims">' + dims + '</div><div class="nota">Em verde: valores que você ainda não experimentou nas cestas anteriores.</div>' +
       '<table><thead><tr><th>Charuto</th><th>Bitola</th><th>País</th><th>Formato</th><th>Força</th><th>Capa</th><th class="r">Preço</th><th></th></tr></thead><tbody>' + linhas + '</tbody></table>' +
-      listaFora() + '</div>';
+      listaFora() + '</div>' +
+      '<div class="cartao pedido"><h3>Pedido</h3><label for="pedido" class="sub">Confira e ajuste o texto antes de enviar</label>' +
+      '<textarea id="pedido" rows="' + (c.itens.length + 3) + '">' + esc(Mapas.pedidoTexto(c.itens, p.pag)) + '</textarea>' +
+      '<div class="pbotoes"><a id="wpp" class="botao" href="#" target="_blank" rel="noopener">Enviar pelo WhatsApp</a><button class="leve" id="copiar">Copiar</button>' +
+      '<button class="leve" id="pdiario">Mandar para o Diário</button></div><p class="sub" id="pmsg" role="status"></p></div>';
     $('ant').onclick = () => { idx--; mostrar(); }; $('prox').onclick = () => { idx++; mostrar(); };
+    ligarPedido(c.itens);
     document.querySelectorAll('.x').forEach(b => b.onclick = () => { fora.add(b.dataset.chave); sugerir(); });
     ligarFora();
+  }
+  function ligarPedido(itens) {
+    const t = $('pedido'), msg = s => { $('pmsg').textContent = s; };
+    const link = () => { $('wpp').href = 'https://wa.me/?text=' + encodeURIComponent(t.value); };
+    link(); t.oninput = link;
+    $('wpp').onclick = e => { // no celular, a folha de compartilhar do sistema (escolhe o contato da loja); sem ela, o link do WhatsApp
+      if (!navigator.share) return; e.preventDefault();
+      navigator.share({ text: t.value }).catch(() => {});
+    };
+    $('copiar').onclick = () => {
+      const sel = () => { t.focus(); t.select(); msg('Texto selecionado: copie com o menu do aparelho.'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t.value).then(() => msg('Pedido copiado.'), sel); else sel();
+    };
+    $('pdiario').onclick = () => {
+      if (location.protocol.indexOf('http') !== 0) { msg('Só funciona no app instalado (o endereço do Diário), não no arquivo aberto do disco.'); return; }
+      try {
+        let antes = null; try { antes = JSON.parse(localStorage.getItem(Mapas.CAIXA)); } catch (e) { /* caixa estranha: refaz */ }
+        const cx = Mapas.caixaDiario(itens, antes, new Date().toISOString());
+        localStorage.setItem(Mapas.CAIXA, JSON.stringify(cx));
+        msg(itens.length + ' charutos mandados ao Diário. Abra o Diário para adicioná-los à Cesta' + (cx.itens.length > itens.length ? ' (' + cx.itens.length + ' esperando lá).' : '.'));
+      } catch (e) { msg('Não consegui guardar para o Diário: ' + e.message); }
+    };
   }
   function listaFora() {
     if (!fora.size) return '';
