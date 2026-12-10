@@ -44,6 +44,16 @@
   .fora { font-size: 13px; color: var(--suave); margin-top: 10px; }
   .nota { font-size: 13px; color: var(--suave); }
   .nota p { margin: 6px 0; }
+  /* filtros */
+  .filtros { margin-top: 14px; border-top: 1px solid var(--linha); padding-top: 6px; }
+  .filtros summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; }
+  .filtros summary small { font-weight: 400; color: var(--suave); }
+  .fdim { border: 0; padding: 0; margin: 12px 0 0; min-width: 0; }
+  .fdim legend { font-size: 12px; color: var(--suave); text-transform: uppercase; letter-spacing: .4px; font-weight: 600; padding: 0; margin-bottom: 6px; }
+  .fops { display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow: auto; }
+  .fops label { flex-direction: row; align-items: center; gap: 6px; background: #f6f1ea; border-radius: 6px; padding: 0 10px; min-height: 44px; color: var(--texto); font-size: 14px; cursor: pointer; }
+  .fops label:has(input:checked) { background: #eadcc8; box-shadow: inset 0 0 0 1.5px var(--tabaco); }
+  .fops small { color: var(--suave); }
   /* pedido */
   .pedido h3 { margin: 0 0 4px; font-size: 16px; }
   .pedido textarea { width: 100%; box-sizing: border-box; margin: 6px 0 10px; font: 15px/1.45 inherit; font-family: inherit; padding: 10px; border: 1px solid var(--linha); border-radius: 8px; resize: vertical; }
@@ -140,6 +150,16 @@
       </div>
       <button id="sugerir" disabled>Sugerir cesta</button>
     </div>
+    <details class="filtros" id="filtros">
+      <summary>Filtros <small id="fresumo">nenhum ativo</small></summary>
+      <div class="campos" style="margin-top:8px">
+        <label>Ring de<input id="rmin" type="number" min="20" max="80" placeholder="qualquer"></label>
+        <label>Ring até<input id="rmax" type="number" min="20" max="80" placeholder="qualquer"></label>
+        <button class="leve" id="flimpar" type="button">Limpar filtros</button>
+      </div>
+      <div id="fbox"></div>
+      <p class="nota">Nada marcado num grupo = todos entram. Marcando, só entram os charutos com aquele valor; quem não tem o dado (força e capa faltam em parte do catálogo) fica de fora. O número ao lado é quantos charutos há com o valor.</p>
+    </details>
   </section>
 
   <section id="saida"></section>
@@ -275,8 +295,15 @@
   const resumo = itens => DIMS.map(([d, k]) => [d, [...new Set(itens.map(x => x[k]).filter(Boolean))]]);
   function aleat(s) { return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-  function sugere(base, { n, orc, pag, cats, fora = new Set(), voltas = 25 }) {
-    const pool = base.cands.filter(c => cats.includes(c.categoria) && !fora.has(c.chave) && c.preco[pag] <= orc);
+  // filtros: {pais|formato|forca|capa|marca: [valores aceitos]}, lista vazia = todos; sem o dado, o charuto sai quando a dimensão é filtrada
+  const passa = (c, filtros, ringMin, ringMax) => Object.entries(filtros).every(([k, vs]) => !vs.length || vs.includes(c[k])) &&
+    (!ringMin || c.ring >= ringMin) && (!ringMax || (c.ring && c.ring <= ringMax));
+  // valores de uma dimensão entre os candidatos, com a contagem, do mais comum ao menos
+  const opcoes = (base, k) => [...base.cands.reduce((m, c) => (c[k] ? m.set(c[k], (m.get(c[k]) || 0) + 1) : m), new Map())]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt'));
+
+  function sugere(base, { n, orc, pag, cats, fora = new Set(), filtros = {}, ringMin = 0, ringMax = 0, voltas = 25 }) {
+    const pool = base.cands.filter(c => cats.includes(c.categoria) && !fora.has(c.chave) && c.preco[pag] <= orc && passa(c, filtros, ringMin, ringMax));
     const pr = c => c.preco[pag], ord = [...pool].sort((a, b) => pr(a) - pr(b));
     const minimo = ord.slice(0, n).reduce((s, c) => s + pr(c), 0);
     if (ord.length < n) return { cestas: [], msg: 'Só há ' + ord.length + ' charutos possíveis com esses filtros.' };
@@ -325,7 +352,7 @@
     return { cestas: [...achadas.values()].sort((a, b) => b.nota - a.nota).slice(0, 10), msg: '' };
   }
 
-  const api = { lerXlsx, montaBase, sugere, pontos, resumo, formato, forca, capa, DIMS, tabela, item };
+  const api = { lerXlsx, montaBase, sugere, opcoes, pontos, resumo, formato, forca, capa, DIMS, tabela, item };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else raiz.Tour = api;
 })(this);
 
@@ -619,6 +646,7 @@ window.TOUR_DADOS = {"nome":"Cardápios Charutos 2 Go 19-11-2026 - com preços d
       ' <small>· ' + esc(nome) + ', de ' + esc(new Date(quando).toLocaleString('pt-BR')) + '</small>';
     $('status').dataset.nome = nome; $('status').dataset.quando = quando;
     $('sugerir').disabled = false; fora = new Set(); $('saida').innerHTML = '';
+    montaFiltros();
     desenharMapa();
   }
 
@@ -679,9 +707,31 @@ window.TOUR_DADOS = {"nome":"Cardápios Charutos 2 Go 19-11-2026 - com preços d
     $('arq').value = '';
   };
 
+  // ---------- filtros ----------
+  // funções declaradas (não const): carregar() roda antes desta parte do script
+  function marcadas() { return [...document.querySelectorAll('#fbox input:checked')]; }
+  function montaFiltros() {
+    const FDIMS = [['pais', 'País'], ['formato', 'Formato (bitola)'], ['forca', 'Força'], ['capa', 'Capa'], ['marca', 'Marca']];
+    const antes = new Set(marcadas().map(i => i.name + '|' + i.value)); // recarregar (Diário, planilha) mantém o que estava marcado
+    $('fbox').innerHTML = FDIMS.map(([k, t]) => '<fieldset class="fdim"><legend>' + t + '</legend><div class="fops">' +
+      Tour.opcoes(base, k).map(([v, q]) => '<label><input type="checkbox" name="' + k + '" value="' + esc(v) + '"' + (antes.has(k + '|' + v) ? ' checked' : '') +
+        '> ' + esc(v) + ' <small>' + q + '</small></label>').join('') + '</div></fieldset>').join('');
+    resumoFiltros();
+  }
+  function filtros() {
+    const f = {}; marcadas().forEach(i => (f[i.name] = f[i.name] || []).push(i.value));
+    return { filtros: f, ringMin: +$('rmin').value || 0, ringMax: +$('rmax').value || 0 };
+  }
+  function resumoFiltros() {
+    const { filtros: f, ringMin, ringMax } = filtros(), q = Object.keys(f).length + (ringMin || ringMax ? 1 : 0);
+    $('fresumo').textContent = q ? q + (q > 1 ? ' ativos' : ' ativo') : 'nenhum ativo';
+  }
+  $('filtros').onchange = resumoFiltros;
+  $('flimpar').onclick = () => { marcadas().forEach(i => { i.checked = false; }); $('rmin').value = $('rmax').value = ''; resumoFiltros(); };
+
   function params() {
-    return { n: Math.max(1, Math.floor(+$('n').value || 0)), orc: +$('orc').value || 0, pag: $('pag').value,
-      cats: [...document.querySelectorAll('.cats input:checked')].map(i => i.value), fora };
+    return Object.assign({ n: Math.max(1, Math.floor(+$('n').value || 0)), orc: +$('orc').value || 0, pag: $('pag').value,
+      cats: [...document.querySelectorAll('.cats input:checked')].map(i => i.value), fora }, filtros());
   }
   function sugerir() {
     const p = params();
